@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetWatch Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, sans-serif;
+      background: #0f1117;
+      color: #e2e8f0;
+      min-height: 100vh;
+      padding: 2rem;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 2rem;
+    }
+
+    h1 { font-size: 1.5rem; font-weight: 600; letter-spacing: 0.05em; }
+
+    #status {
+      font-size: 0.75rem;
+      color: #94a3b8;
+    }
+
+    #status span {
+      display: inline-block;
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #22c55e;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+    }
+
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+
+    .card {
+      background: #1e2130;
+      border-radius: 12px;
+      padding: 1.25rem 1.5rem;
+    }
+
+    .card h2 {
+      font-size: 0.85rem;
+      font-weight: 500;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 1rem;
+    }
+
+    .chart-wrap { position: relative; height: 280px; }
+
+  </style>
+</head>
+<body>
+  <header>
+    <h1>NetWatch</h1>
+    <div id="status"><span></span>Live &mdash; refreshing every 10 s</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Latency &mdash; last hour (ms)</h2>
+      <div class="chart-wrap"><canvas id="latencyChart"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Bandwidth &mdash; last 24 hours (Mbps)</h2>
+      <div class="chart-wrap"><canvas id="bandwidthChart"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Cameras &mdash; mp4 files written (last 4 hours)</h2>
+      <div class="chart-wrap"><canvas id="cameraChart"></canvas></div>
+    </div>
+  </div>
+
+  <script>
+    const API = "";
+
+    const chartDefaults = {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: { legend: { labels: { color: "#94a3b8", boxWidth: 12 } } },
+      scales: {
+        x: {
+          ticks: { color: "#64748b", maxTicksLimit: 8, maxRotation: 0 },
+          grid: { color: "#2d3448" },
+        },
+        y: {
+          ticks: { color: "#64748b" },
+          grid: { color: "#2d3448" },
+          beginAtZero: true,
+        },
+      },
+    };
+
+    function fmtTime(iso) {
+      const d = new Date(iso + "Z");
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+
+    function fmtDate(iso) {
+      const d = new Date(iso + "Z");
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+
+    // --- Latency chart ---
+    const latencyCtx = document.getElementById("latencyChart").getContext("2d");
+    const latencyChart = new Chart(latencyCtx, {
+      type: "line",
+      data: { labels: [], datasets: [] },
+      options: structuredClone(chartDefaults),
+    });
+
+    async function updateLatency() {
+      const res = await fetch(`${API}/api/latency`);
+      const rows = await res.json();
+
+      const colorList = ["#38bdf8", "#a78bfa", "#34d399", "#fb923c"];
+      const hosts = [...new Set(rows.map(r => r.host))];
+
+      const byHost = {};
+      for (const h of hosts) byHost[h] = {};
+      for (const r of rows) {
+        if (r.latency_ms !== null) byHost[r.host][r.ts] = r.latency_ms;
+      }
+
+      const allTs = [...new Set(rows.map(r => r.ts))].sort();
+
+      latencyChart.data.labels = allTs.map(fmtTime);
+      latencyChart.data.datasets = hosts.map((h, i) => ({
+        label: h,
+        data: allTs.map(ts => byHost[h][ts] ?? null),
+        borderColor: colorList[i % colorList.length],
+        backgroundColor: "transparent",
+        borderWidth: 2,
+        pointRadius: 2,
+        tension: 0.3,
+        spanGaps: true,
+      }));
+      latencyChart.update();
+    }
+
+    // --- Bandwidth chart ---
+    const bwCtx = document.getElementById("bandwidthChart").getContext("2d");
+    const bwChart = new Chart(bwCtx, {
+      type: "line",
+      data: { labels: [], datasets: [] },
+      options: structuredClone(chartDefaults),
+    });
+
+    async function updateBandwidth() {
+      const res = await fetch(`${API}/api/bandwidth`);
+      const rows = await res.json();
+
+      bwChart.data.labels = rows.map(r => fmtDate(r.ts));
+      bwChart.data.datasets = [
+        {
+          label: "Download",
+          data: rows.map(r => r.download_mbps?.toFixed(2) ?? null),
+          borderColor: "#f472b6",
+          backgroundColor: "transparent",
+          borderWidth: 2,
+          pointRadius: 2,
+          tension: 0.3,
+        },
+        {
+          label: "Upload",
+          data: rows.map(r => r.upload_mbps?.toFixed(2) ?? null),
+          borderColor: "#fb923c",
+          backgroundColor: "transparent",
+          borderWidth: 2,
+          pointRadius: 2,
+          tension: 0.3,
+        },
+      ];
+      bwChart.update();
+    }
+
+    // --- Camera chart ---
+    const cameraCtx = document.getElementById("cameraChart").getContext("2d");
+    const cameraOpts = structuredClone(chartDefaults);
+    cameraOpts.scales.y.suggestedMax = 100;
+    const cameraChart = new Chart(cameraCtx, {
+      type: "line",
+      data: { labels: [], datasets: [] },
+      options: cameraOpts,
+    });
+
+    const CAMERA_COLORS = {
+      FrontCamera: "#38bdf8",
+      BackCamera:  "#f472b6",
+      SideCamera:  "#34d399",
+    };
+
+    async function updateCamera() {
+      const res = await fetch(`${API}/api/camera/history`);
+      const rows = await res.json();
+
+      const cameras = Object.keys(CAMERA_COLORS);
+      const byCamera = {};
+      for (const c of cameras) byCamera[c] = {};
+      for (const r of rows) byCamera[r.camera][r.ts] = r.mp4_count;
+
+      const allTs = [...new Set(rows.map(r => r.ts))].sort();
+
+      cameraChart.data.labels = allTs.map(fmtTime);
+      cameraChart.data.datasets = cameras.map(c => ({
+        label: c.replace("Camera", " Camera"),
+        data: allTs.map(ts => byCamera[c][ts] ?? null),
+        borderColor: CAMERA_COLORS[c],
+        backgroundColor: "transparent",
+        borderWidth: 2,
+        pointRadius: 2,
+        tension: 0.3,
+        spanGaps: true,
+      }));
+      cameraChart.update();
+    }
+
+    async function refresh() {
+      try {
+        await Promise.all([updateLatency(), updateBandwidth(), updateCamera()]);
+      } catch (e) {
+        console.error("Refresh failed:", e);
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 10_000);
+  </script>
+</body>
+</html>

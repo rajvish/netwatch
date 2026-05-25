@@ -1,0 +1,14 @@
+[Unit]
+Description=NetWatch monitoring dashboard
+After=network.target
+
+[Service]
+Type=simple
+User=rajvish
+WorkingDirectory=/home/rajvish/claude-code/netwatch/backend
+ExecStart=/home/rajvish/claude-code/netwatch/backend/.venv/bin/python3 app.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
